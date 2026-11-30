@@ -35,3 +35,7 @@ If you need a real running activity with a map and distance, the Recorder app mu
 5. Upload the TCX using Strava's [upload page](https://www.strava.com/upload/select).
 
 The Strava button downloads the TCX and opens Strava's upload page. Direct Strava API upload would require OAuth and a backend, so this static page does not upload directly.
+
+## Android app
+
+An Android app that wraps this page (WebView + Web Bluetooth, TCX saved through the system share/save dialog) lives in [`android/`](android/README.md). Open the `android/` directory in Android Studio and run it on a device.
