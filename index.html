@@ -921,18 +921,27 @@ $('btnStrava').addEventListener('click', () => {
   triggerDownload(tcxBlob, tcxFilename());
   log('TCX downloaded — opening Strava upload page…', 'i', 'log2');
   setTimeout(() => {
-    window.open('https://www.strava.com/upload/select', '_blank');
-    log('On Strava, click "Choose File" and select the TCX you just downloaded.', 'ok', 'log2');
+    openExternal('https://www.strava.com/upload/select');
+    log('On Strava, click "Choose File" and select the TCX you just saved.', 'ok', 'log2');
   }, 500);
 });
 
 function triggerDownload(blob, name) {
+  if (window.AndroidBridge) {
+    blob.text().then(t => window.AndroidBridge.saveFile(name, t));
+    return;
+  }
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   a.download = name;
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
+}
+
+function openExternal(url) {
+  if (window.AndroidBridge) window.AndroidBridge.openUrl(url);
+  else window.open(url, '_blank');
 }
 
 // ── Back ─────────────────────────────────────────────────────────────────────
