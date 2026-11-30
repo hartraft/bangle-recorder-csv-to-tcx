@@ -38,4 +38,4 @@ The Strava button downloads the TCX and opens Strava's upload page. Direct Strav
 
 ## Android app
 
-An Android app that wraps this page (WebView + Web Bluetooth, TCX saved through the system share/save dialog) lives in [`android/`](android/README.md). Open the `android/` directory in Android Studio and run it on a device.
+An Android app that wraps this page (WebView + Web Bluetooth, TCX saved through the system share/save dialog) lives in [`android/`](android/README.md). Open the `android/` directory in Android Studio to run it on a device, or trigger the **Android release** GitHub Action to build a signed APK release on demand ([details](android/README.md#release-builds-via-github-actions)).

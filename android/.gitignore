@@ -2,6 +2,7 @@
 build/
 app/build/
 app/src/main/assets/
+app/*.jks
 local.properties
 *.iml
 .idea/

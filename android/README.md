@@ -46,3 +46,38 @@ Requires JDK 17 and the Android SDK (Android Studio recommended).
   offline, download those files into `app/src/main/assets/vendor/` and rewrite the
   URLs in the root `index.html` to relative paths.
 - minSdk 26 (Android 8.0), targetSdk 34.
+
+## Release builds via GitHub Actions
+
+The [`Android release`](../.github/workflows/android-release.yml) workflow builds
+a signed release APK and publishes a GitHub Release. Trigger it on demand:
+
+1. Repo page → **Actions** → **Android release** → **Run workflow**.
+2. Optionally set `tag_name` (default `android-v<version>-<run_number>`) and
+   `prerelease`.
+3. When it finishes, download `bangle-tcx-<version>.apk` from the created release
+   (also attached to the workflow run as an artifact) and install it on your phone.
+
+The workflow generates the Gradle wrapper jar (not committed), installs
+`platforms;android-34` / `build-tools;34.0.0`, and runs `./gradlew :app:assembleRelease`.
+
+### Signing
+
+`app/build.gradle` signs the release build from the `KEYSTORE_FILE`,
+`KEYSTORE_PASSWORD`, `KEY_ALIAS` and `KEY_PASSWORD` environment variables. The
+workflow fills them from these repository secrets:
+
+- `KEYSTORE_BASE64` — your keystore base64-encoded (`base64 -w0 upload-key.jks`)
+- `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`
+
+Create a keystore once with:
+
+```sh
+keytool -genkeypair -keystore upload-key.jks -alias upload \
+  -keyalg RSA -keysize 2048 -validity 10000
+```
+
+If the secrets are not set, the workflow signs with an ephemeral keystore, so each
+run produces an APK that cannot update a previously installed one — set the secrets
+for a stable signing key. Local builds without the environment variables fall back
+to the debug keystore (`~/.android/debug.keystore`).
