@@ -424,9 +424,14 @@ $('btnDisconnect').addEventListener('click', () => {
 // espruinoEval uses eval(process.env.CONSOLE).println() internally so it works
 // even when the Bangle.js app has moved the console away from Bluetooth.
 // Returns the JSON-stringified result of the expression.
-function watchEval(code) {
+function watchEval(code, options) {
   if (!uartConn) return Promise.reject(new Error('Not connected'));
-  return uartConn.espruinoEval(code);
+  return uartConn.espruinoEval(code, options);
+}
+
+// uart.js rejects with plain strings (e.g. "NAK while sending packet"), not Error objects
+function errText(err) {
+  return (err && err.message) ? err.message : String(err);
 }
 
 // ── List recorder CSV files ──────────────────────────────────────────────────
@@ -479,7 +484,7 @@ async function listFiles() {
         const parsed = parseHealthRaw(content, cleanName, { quiet: true });
         if (parsed) healthCache[cleanName] = parsed;
       } catch (err) {
-        log('Could not read ' + name + ': ' + err.message, 'w');
+        log('Could not read ' + name + ': ' + errText(err), 'w');
       }
     }
     const healthEntries = [];
@@ -534,7 +539,7 @@ async function listFiles() {
     renderFileList(importableFiles);
 
   } catch (err) {
-    log('List error: ' + err.message, 'e');
+    log('List error: ' + errText(err), 'e');
   }
 }
 
@@ -585,27 +590,38 @@ async function onFileSelect(row, f, list) {
 }
 
 // ── Download file over BLE using uart.js espruinoReceiveFile ─────────────────
-async function fetchBleFile(filename) {
+function cleanStorageName(filename) {
   // Strip StorageFile chunk suffix if present (e.g. "recorder.log0.csv\1" → "recorder.log0.csv")
-  const cleanName = filename.replace(/\\?\x01|\\\d+$/, '');
-  const prog = $('dlProgress'), fill = $('progFill');
+  return filename.replace(/\\?\x01|\\\d+$/, '');
+}
+
+function showDlProgress(cleanName) {
   $('dlFilename').textContent = cleanName;
-  prog.classList.add('visible');
-  fill.style.width = '2%';
+  $('dlProgress').classList.add('visible');
+  $('progFill').style.width = '2%';
   log('Downloading ' + cleanName + '…', 'i');
+}
+
+function bumpDlProgress() {
+  const fill = $('progFill');
+  fill.style.width = Math.min(95, (parseInt(fill.style.width || '2', 10) || 2) + 3) + '%';
+}
+
+async function fetchBleFile(filename) {
+  const cleanName = cleanStorageName(filename);
+  showDlProgress(cleanName);
 
   try {
     // espruinoReceiveFile returns a Promise that resolves with the file contents
     const content = await uartConn.espruinoReceiveFile(cleanName, {
       progress: (bytes, total) => {
-        fill.style.width = total
-          ? Math.round(bytes / total * 100) + '%'
-          : Math.min(90, parseInt(fill.style.width || '2') + 3) + '%';
+        if (total) $('progFill').style.width = Math.round(bytes / total * 100) + '%';
+        else bumpDlProgress();
       }
     });
 
-    fill.style.width = '100%';
-    prog.classList.remove('visible');
+    $('progFill').style.width = '100%';
+    $('dlProgress').classList.remove('visible');
 
     if (!content || !content.length) throw new Error('File appears to be empty');
     return { cleanName, content };
@@ -615,9 +631,60 @@ async function fetchBleFile(filename) {
   }
 }
 
-async function downloadFile(filename) {
+// Recorder CSVs are StorageFiles (written with Storage.open), which the
+// Storage.read path used by espruinoReceiveFile cannot always read - e.g.
+// when only a "\x01" chunk record remains in storage. Read them via
+// Storage.open in chunks instead, trying the plain name first, then
+// chunk-suffixed names.
+async function readStorageFileViaEval(name, onProgress) {
+  await watchEval('global.__brf=require("Storage").open(' + JSON.stringify(name) + ',"r")', { timeout: 10000 });
+  let content = '';
   try {
-    const { cleanName, content } = await fetchBleFile(filename);
+    for (;;) {
+      const chunk = await watchEval('global.__brf===undefined?undefined:global.__brf.read(1024)', { timeout: 10000, noParse: true });
+      if (!chunk) break;
+      content += chunk;
+      if (onProgress) onProgress(content.length);
+    }
+  } finally {
+    await watchEval('global.__brf=undefined', { timeout: 10000 }).catch(() => {});
+  }
+  return content;
+}
+
+async function fetchBleTextFile(cleanName, onProgress) {
+  const candidates = [cleanName];
+  for (let i = 1; i <= 9; i++) candidates.push(cleanName + String.fromCharCode(i));
+  let lastErr = null;
+  for (const name of candidates) {
+    try {
+      const content = await readStorageFileViaEval(name, onProgress);
+      if (content && content.length) return content;
+      lastErr = new Error('File appears to be empty');
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  throw lastErr || new Error('File not found on watch');
+}
+
+async function downloadFile(filename) {
+  const cleanName = cleanStorageName(filename);
+  try {
+    let content;
+    if (cleanName.toLowerCase().endsWith('.raw')) {
+      ({ content } = await fetchBleFile(filename));
+    } else {
+      showDlProgress(cleanName);
+      try {
+        content = await fetchBleTextFile(cleanName, bumpDlProgress);
+        $('progFill').style.width = '100%';
+        $('dlProgress').classList.remove('visible');
+      } catch (err) {
+        log('Storage file read failed (' + errText(err) + '), trying packet download…', 'w');
+        ({ content } = await fetchBleFile(filename));
+      }
+    }
     if (cleanName.toLowerCase().endsWith('.raw')) {
       log('Received ' + content.length + ' binary characters', 'ok');
       processHealthRaw(content, cleanName);
@@ -628,7 +695,8 @@ async function downloadFile(filename) {
       processCSV(csv, cleanName);
     }
   } catch (err) {
-    log('Download failed: ' + err.message, 'e');
+    $('dlProgress').classList.remove('visible');
+    log('Download failed: ' + errText(err), 'e');
   }
 }
 
