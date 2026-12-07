@@ -340,6 +340,7 @@ let currentListEntries = [];
 let tcxBlob = null;
 let chart = null;
 let isBleConnected = false;
+let downloadInProgress = false;
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 const $ = id => document.getElementById(id);
@@ -446,7 +447,13 @@ async function listFiles() {
     // espruinoEval evaluates the expression on the watch and returns the result
     // as a JSON-stringified string. require("Storage").list() returns a JS array,
     // so result will be something like '["recorder.log0.csv","app.js",...]'
-    const result = await watchEval('require("Storage").list()');
+    let result;
+    try {
+      result = await watchEval('require("Storage").list()', { timeout: 20000 });
+    } catch (err) {
+      log('First list attempt failed (' + errText(err) + '), retrying…', 'w');
+      result = await watchEval('require("Storage").list()', { timeout: 20000 });
+    }
     log('Raw file list: ' + result);
 
     // espruinoEval returns the Espruino REPL representation of the value.
@@ -660,6 +667,7 @@ async function fetchBleTextFile(cleanName, onProgress) {
     try {
       const content = await readStorageFileViaEval(name, onProgress);
       if (content && content.length) return content;
+      if (name === cleanName) log('Base name not readable via Storage.open, trying chunk names…', 'w');
       lastErr = new Error('File appears to be empty');
     } catch (err) {
       lastErr = err;
@@ -669,6 +677,8 @@ async function fetchBleTextFile(cleanName, onProgress) {
 }
 
 async function downloadFile(filename) {
+  if (downloadInProgress) { log('A download is already in progress', 'w'); return; }
+  downloadInProgress = true;
   const cleanName = cleanStorageName(filename);
   try {
     let content;
@@ -697,6 +707,8 @@ async function downloadFile(filename) {
   } catch (err) {
     $('dlProgress').classList.remove('visible');
     log('Download failed: ' + errText(err), 'e');
+  } finally {
+    downloadInProgress = false;
   }
 }
 
