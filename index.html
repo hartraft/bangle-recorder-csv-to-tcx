@@ -616,6 +616,20 @@ function bumpDlProgress() {
 
 async function fetchBleFile(filename) {
   const cleanName = cleanStorageName(filename);
+  const candidates = [cleanName];
+  for (let i = 1; i <= 9; i++) candidates.push(cleanName + String.fromCharCode(i));
+  let lastErr = null;
+  for (const name of candidates) {
+    try {
+      return await fetchBleFileOne(name);
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  throw lastErr || new Error('File not found on watch');
+}
+
+async function fetchBleFileOne(cleanName) {
   showDlProgress(cleanName);
 
   try {
@@ -644,17 +658,18 @@ async function fetchBleFile(filename) {
 // Storage.open in chunks instead, trying the plain name first, then
 // chunk-suffixed names.
 async function readStorageFileViaEval(name, onProgress) {
-  await watchEval('global.__brf=require("Storage").open(' + JSON.stringify(name) + ',"r")', { timeout: 10000 });
+  await watchEval('global.__brf=require("Storage").open(' + JSON.stringify(name) + ',"r")', { timeout: 8000 });
   let content = '';
   try {
     for (;;) {
-      const chunk = await watchEval('global.__brf===undefined?undefined:global.__brf.read(1024)', { timeout: 10000, noParse: true });
-      if (!chunk) break;
-      content += chunk;
+      // base64 on the watch keeps the response packet pure ASCII (no raw newlines/binary)
+      const b64 = await watchEval('global.__brf===undefined?"":btoa(global.__brf.read(1024)||"")', { timeout: 8000, noParse: true });
+      if (!b64) break;
+      content += atob(b64);
       if (onProgress) onProgress(content.length);
     }
   } finally {
-    await watchEval('global.__brf=undefined', { timeout: 10000 }).catch(() => {});
+    await watchEval('global.__brf=undefined', { timeout: 8000 }).catch(() => {});
   }
   return content;
 }
@@ -664,13 +679,14 @@ async function fetchBleTextFile(cleanName, onProgress) {
   for (let i = 1; i <= 9; i++) candidates.push(cleanName + String.fromCharCode(i));
   let lastErr = null;
   for (const name of candidates) {
+    log('Reading ' + JSON.stringify(name) + ' via Storage.open…', 'i');
     try {
       const content = await readStorageFileViaEval(name, onProgress);
       if (content && content.length) return content;
-      if (name === cleanName) log('Base name not readable via Storage.open, trying chunk names…', 'w');
       lastErr = new Error('File appears to be empty');
     } catch (err) {
       lastErr = err;
+      log('Storage.open read failed for ' + JSON.stringify(name) + ': ' + errText(err), 'w');
     }
   }
   throw lastErr || new Error('File not found on watch');
